@@ -351,6 +351,7 @@ enum ENUM_GG_EXECUTION_REASON
    GG_EXECUTION_REJECT_INVALID_TICK,
    GG_EXECUTION_REJECT_FILTERS_CHANGED,
    GG_EXECUTION_REJECT_RISK_CHANGED,
+   GG_EXECUTION_REJECT_UNPROTECTED_POSITION,
    GG_EXECUTION_REJECT_FILL_POLICY_UNAVAILABLE,
    GG_EXECUTION_REJECT_ORDERCHECK_FAILED,
    GG_EXECUTION_REJECT_ORDERCHECK_RETCODE,
@@ -405,6 +406,47 @@ struct GGExecutionResult
    ulong dealTicket;
    uint requestId;
    string brokerComment;
+  };
+
+struct GGPositionManagerConfig
+  {
+   bool breakEvenEnabled;
+   double breakEvenTriggerR;
+   double breakEvenOffsetR;
+   bool trailingEnabled;
+   double trailingStartR;
+   int trailingSwingLookbackBars;
+   double trailingBufferATR;
+   int monitorSeconds;
+  };
+
+struct GGManagedPosition
+  {
+   ulong ticket;
+   ulong identifier;
+   string symbol;
+   ENUM_POSITION_TYPE type;
+   long magic;
+   datetime openTime;
+   double volume;
+   double openPrice;
+   double currentPrice;
+   double currentSL;
+   double currentTP;
+   double initialOpenPrice;
+   double initialSL;
+   double initialTP;
+   double initialRiskDistance;
+   bool initialStateRecovered;
+   bool breakEvenApplied;
+   double lastRequestedSL;
+   double lastLoggedBreakEvenSL;
+   double lastLoggedTrailingSL;
+   datetime lastModificationTime;
+   datetime lastClosedM15Time;
+   bool seenInScan;
+   datetime lastWarningTime;
+   datetime lastRecoveryAttemptTime;
   };
 
 struct GGStrategyEvaluation

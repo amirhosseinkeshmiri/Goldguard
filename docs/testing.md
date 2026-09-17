@@ -1,6 +1,6 @@
 # Testing
 
-No performance backtest results or Phase 6 runtime execution results exist. Earlier sections document historical phase checks; use the Phase 6 procedure below for current behavior.
+No performance backtest, Phase 7 runtime management, or Strategy Tester result is claimed here. Earlier sections document historical phase checks; use the Phase 7 procedure below for current behavior.
 
 ## Manual MT5 check
 
@@ -71,3 +71,17 @@ Check the following on a test account or with the module's deterministic self-ch
 - `OnTradeTransaction` should log only GoldGuard magic-related request/deal events and must not trigger a retry or position action.
 
 Only after a successful CHECK_ONLY observation, manually switch to `GG_EXECUTION_DEMO_LIVE` on a demo account and wait for a natural signal. Verify one send attempt, initial SL and TP, magic number, RiskManager volume, valid fill policy, and recorded retcode. Run Strategy Tester on historical gold data in CHECK_ONLY and, where supported, demo-like execution modes; check one attempt per signal and no duplicates. No Phase 6 live runtime or Strategy Tester result is claimed until those runs are actually performed.
+
+## Phase 7 position-management checks
+
+Start on a demo account in default `GG_EXECUTION_CHECK_ONLY`, enabling one feature at a time. First use `InpBreakEvenEnabled=true`, `InpTrailingStopEnabled=false`; the defaults for both remain false. Wait for a naturally profitable GoldGuard-owned position or use historical Strategy Tester data. Do not force prices or weaken Strategy V1.
+
+- **Ownership and tickets:** With multiple positions, verify only positions whose `POSITION_MAGIC` matches are discovered. In hedging, each current ticket is handled separately; in netting, `POSITION_IDENTIFIER` remains the lifecycle key. Other EA and manual positions are untouched.
+- **Recovery:** Detach and reattach with an open GoldGuard demo position. Verify `HistorySelectByPosition(identifier)` finds the original opening order and entry deal(s), original SL/TP and fixed risk distance. Missing/ambiguous history or a changed entry price yields `LIMITED` and no R-based request. A missing current SL emits `CRITICAL` and is neither guessed nor closed.
+- **Math:** The pure self-check covers BUY 100/90 to bid 110 = 1R, SELL 100/110 to ask 90 = 1R, and skipping BUY 105→103 and SELL 95→97. Check break-even trigger/offset and BUY downward versus SELL upward tick alignment.
+- **Trailing:** With trailing enabled, check start R, latest closed M15 ATR, configured swing and buffer, and exactly one structural calculation per new closed M15 bar. Verify no forming candle contributes. When BE and trailing both qualify, the safer SL wins and only one request is checked.
+- **Broker checks:** Inspect fresh tick, tick-size alignment, stop and freeze distances, correct market side, and current SL/TP re-selection. `OrderCheck` false or nonzero retcode must prevent send. The SLTP request must contain the explicit current position ticket, proposed safer SL, and unchanged current TP.
+- **Modes:** DISABLED monitors only; CHECK_ONLY logs a passing SLTP check with `ORDER NOT SENT`; DEMO_LIVE can modify only on a demo account. A real/contest account remains read-only even with `InpRequireDemoAccount=false`. Inspect server retcode and refreshed `POSITION_SL`/`POSITION_TP` after a confirmed modification.
+- **Duplicates and exits:** An identical desired SL must not be checked or sent repeatedly. Failure or timeout never immediately retries that SL. On natural position disappearance, verify a closing deal and descriptive `DEAL_REASON` are logged; no replacement entry, manual close, partial close, or volume change is performed.
+
+Only after CHECK_ONLY diagnostics are reviewed, manually select DEMO_LIVE on a demo account. In Strategy Tester, validate discovery, restart recovery where supported, current R, BE one-way behavior, closed-bar trailing, TP preservation, stop safety, and no duplicate modifications. No such runtime or tester outcome has been observed for this code change yet.

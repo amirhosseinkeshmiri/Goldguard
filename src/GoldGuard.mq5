@@ -1,4 +1,4 @@
-#property description "GoldGuard Phase 6 safe demo market execution. Real-account execution is unavailable."
+#property description "GoldGuard Phase 7 demo-only entries and safer-stop management. Real-account trading is unavailable."
 
 #include "Core/Config.mqh"
 #include "Core/Types.mqh"
@@ -22,7 +22,10 @@
 #include "Strategy/SignalEngine.mqh"
 #include "Execution/ExecutionValidator.mqh"
 #include "Execution/ExecutionTracker.mqh"
+#include "Execution/PositionState.mqh"
 #include "Execution/TradeExecutor.mqh"
+#include "Execution/PositionRecovery.mqh"
+#include "Execution/PositionManager.mqh"
 
 // Magic identifies GoldGuard-owned history, requests, and transactions.
 input ulong InpMagicNumber = 20260917;
@@ -61,6 +64,14 @@ input double InpInitialRiskReward = 2.0;
 input ENUM_GG_EXECUTION_MODE InpExecutionMode = GG_EXECUTION_CHECK_ONLY;
 input int InpMaxSignalAgeSeconds = 60;
 input int InpMaxDeviationPoints = 20;
+input bool InpBreakEvenEnabled = false;
+input double InpBreakEvenTriggerR = 1.00;
+input double InpBreakEvenOffsetR = 0.00;
+input bool InpTrailingStopEnabled = false;
+input double InpTrailingStartR = 1.50;
+input int InpTrailingSwingLookbackBars = 3;
+input double InpTrailingBufferATR = 0.25;
+input int InpPositionMonitorSeconds = 2;
 
 GoldGuardLogger       g_logger;
 GoldGuardRuntimeState g_runtime;
@@ -76,6 +87,8 @@ GGFilterConfig         g_filterConfig;
 GGFilterCache          g_filterCache;
 GGStrategyConfig       g_strategyConfig;
 GGExecutionConfig      g_executionConfig;
+GGPositionManagerConfig g_positionConfig;
+GGManagedPosition       g_managedPositions[];
 
 void GGProcessApprovedExecution(const GGStrategySignal &signal)
   {
@@ -153,6 +166,13 @@ void GGProcessApprovedExecution(const GGStrategySignal &signal)
       GGLogExecutionRejected(signal, "Fresh Risk", result,
                              "EXECUTION_REJECTED_BY_FRESH_RISK: " +
                              GGRiskReasonText(fresh_risk.reason), g_logger);
+      return;
+     }
+   if(GGAnyOwnedPositionMissingStop(InpMagicNumber))
+     {
+      result.reason = GG_EXECUTION_REJECT_UNPROTECTED_POSITION;
+      GGLogExecutionRejected(signal, "Fresh Risk", result,
+                             "owned position missing protective SL", g_logger);
       return;
      }
    double fresh_target = 0.0;
@@ -368,15 +388,59 @@ int OnInit()
    g_logger.Info("===== GoldGuard Execution Engine =====");
    g_logger.Info("Version: " + GOLDGUARD_SEMANTIC_VERSION);
    g_logger.Info("Execution Mode: " + GGExecutionModeText(g_executionConfig.mode));
-   g_logger.Info("REAL ACCOUNT EXECUTION: NOT AVAILABLE IN PHASE 6");
+   g_logger.Info("REAL ACCOUNT EXECUTION: NOT AVAILABLE IN PHASE 7");
    g_logger.Info("Demo Live Execution: " +
                  (g_executionConfig.mode == GG_EXECUTION_DEMO_LIVE &&
                   AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_DEMO ?
                   "YES" : "NO"));
    g_logger.Info("Execution Engine Ready: " +
                  (g_runtime.executionEngineReady ? "YES" : "NO"));
+   g_positionConfig.breakEvenEnabled = InpBreakEvenEnabled;
+   g_positionConfig.breakEvenTriggerR = InpBreakEvenTriggerR;
+   g_positionConfig.breakEvenOffsetR = InpBreakEvenOffsetR;
+   g_positionConfig.trailingEnabled = InpTrailingStopEnabled;
+   g_positionConfig.trailingStartR = InpTrailingStartR;
+   g_positionConfig.trailingSwingLookbackBars = InpTrailingSwingLookbackBars;
+   g_positionConfig.trailingBufferATR = InpTrailingBufferATR;
+   g_positionConfig.monitorSeconds = InpPositionMonitorSeconds;
+   g_runtime.positionManagerChecked = true;
+   g_runtime.positionManagerReady =
+      GGValidPositionManagerConfig(g_positionConfig) &&
+      g_executionConfig.mode >= GG_EXECUTION_DISABLED &&
+      g_executionConfig.mode <= GG_EXECUTION_DEMO_LIVE &&
+      GGPositionMathSelfCheck() &&
+      (!g_positionConfig.trailingEnabled ||
+       g_strategyConfig.m15AtrPeriod >= 2);
+   GGScanManagedPositions(g_managedPositions, g_positionConfig,
+                          InpMagicNumber, g_runtime, g_logger);
+   g_logger.Info("===== GoldGuard Position Manager =====");
+   g_logger.Info("Break-Even: " + (g_positionConfig.breakEvenEnabled ? "ENABLED" : "DISABLED") +
+                 "; Trigger: " + (string)g_positionConfig.breakEvenTriggerR +
+                 "R; Offset: " + (string)g_positionConfig.breakEvenOffsetR + "R");
+   g_logger.Info("Trailing Stop: " + (g_positionConfig.trailingEnabled ? "ENABLED" : "DISABLED") +
+                 "; Start: " + (string)g_positionConfig.trailingStartR +
+                 "R; Swing Lookback: " + (string)g_positionConfig.trailingSwingLookbackBars +
+                 "; Buffer: " + (string)g_positionConfig.trailingBufferATR + " ATR");
+   g_logger.Info("Monitor Interval: " + IntegerToString(g_positionConfig.monitorSeconds) +
+                 " seconds; Modification Mode: " + GGExecutionModeText(g_executionConfig.mode));
+   g_logger.Info("Real Account Modifications: NOT AVAILABLE");
+   g_logger.Info("Position Manager Ready: " +
+                 (g_runtime.positionManagerReady ? "YES" : "NO") +
+                 "; Managed Positions: " + IntegerToString(ArraySize(g_managedPositions)));
+   if(!EventSetTimer(g_runtime.positionManagerReady ?
+                     g_positionConfig.monitorSeconds : 2))
+      g_logger.Warning("Position Manager timer unavailable; periodic monitoring disabled");
    g_logger.Info("Initialization successful");
    return INIT_SUCCEEDED;
+  }
+
+void OnTimer()
+  {
+   if(!g_runtime.initialized) return;
+   GGMonitorManagedPositions(g_managedPositions, g_positionConfig,
+                             g_executionConfig.mode, InpMagicNumber,
+                             g_strategyConfig.m15AtrPeriod, g_runtime,
+                             g_logger);
   }
 
 void OnTick()
@@ -449,6 +513,7 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
 
 void OnDeinit(const int reason)
   {
+   EventKillTimer();
    g_logger.Info("Deinitialization reason code: " + IntegerToString(reason));
    g_logger.Info("Ticks received: " + (string)g_runtime.ticks_received);
    g_logger.Info("Last startup environment readiness: " +
@@ -486,5 +551,22 @@ void OnDeinit(const int reason)
                  (string)g_runtime.ordersExecuted + "/" +
                  (string)g_runtime.partialFills + "/" +
                  (string)g_runtime.serverRejectedExecutions);
+   g_logger.Info("Position Manager Ready at removal: " +
+                 (g_runtime.positionManagerReady ? "YES" : "NO") +
+                 "; Managed Positions: " + IntegerToString(ArraySize(g_managedPositions)));
+   g_logger.Info("Positions discovered/recovered/closed observed: " +
+                 (string)g_runtime.positionsDiscovered + "/" +
+                 (string)g_runtime.positionsRecovered + "/" +
+                 (string)g_runtime.positionsClosedObserved);
+   g_logger.Info("Break-even candidates/applied; trailing candidates/applied: " +
+                 (string)g_runtime.breakEvenCandidates + "/" +
+                 (string)g_runtime.breakEvenApplied + "; " +
+                 (string)g_runtime.trailingCandidates + "/" +
+                 (string)g_runtime.trailingApplied);
+   g_logger.Info("SLTP check-only passed/modify attempts/success/rejected: " +
+                 (string)g_runtime.managementCheckOnlyPassed + "/" +
+                 (string)g_runtime.positionModifyAttempts + "/" +
+                 (string)g_runtime.positionModifySuccess + "/" +
+                 (string)g_runtime.positionModifyRejected);
    GoldGuardResetRuntimeState(g_runtime);
   }

@@ -178,6 +178,11 @@ void GGExecuteProtectedMarketRequest(const string symbol,
       state.executionStaleRejected++;
       return;
      }
+   if(GGAnyOwnedPositionMissingStop(magic))
+     {
+      out.reason = GG_EXECUTION_REJECT_UNPROTECTED_POSITION;
+      return;
+     }
    MqlTradeResult server;
    ZeroMemory(server);
    state.orderSendAttempts++;

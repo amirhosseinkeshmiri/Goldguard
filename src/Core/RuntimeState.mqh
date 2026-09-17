@@ -66,6 +66,19 @@ struct GoldGuardRuntimeState
    ulong    ordersExecuted;
    ulong    partialFills;
    ulong    serverRejectedExecutions;
+   bool     positionManagerChecked;
+   bool     positionManagerReady;
+   ulong    positionsDiscovered;
+   ulong    positionsRecovered;
+   ulong    breakEvenCandidates;
+   ulong    breakEvenApplied;
+   ulong    trailingCandidates;
+   ulong    trailingApplied;
+   ulong    managementCheckOnlyPassed;
+   ulong    positionModifyAttempts;
+   ulong    positionModifySuccess;
+   ulong    positionModifyRejected;
+   ulong    positionsClosedObserved;
   };
 
 void GoldGuardResetRuntimeState(GoldGuardRuntimeState &state)
@@ -133,6 +146,19 @@ void GoldGuardResetRuntimeState(GoldGuardRuntimeState &state)
    state.ordersExecuted = 0;
    state.partialFills = 0;
    state.serverRejectedExecutions = 0;
+   state.positionManagerChecked = false;
+   state.positionManagerReady = false;
+   state.positionsDiscovered = 0;
+   state.positionsRecovered = 0;
+   state.breakEvenCandidates = 0;
+   state.breakEvenApplied = 0;
+   state.trailingCandidates = 0;
+   state.trailingApplied = 0;
+   state.managementCheckOnlyPassed = 0;
+   state.positionModifyAttempts = 0;
+   state.positionModifySuccess = 0;
+   state.positionModifyRejected = 0;
+   state.positionsClosedObserved = 0;
   }
 
 void GoldGuardInitializeRuntimeState(GoldGuardRuntimeState &state)

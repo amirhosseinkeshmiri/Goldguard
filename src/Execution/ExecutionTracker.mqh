@@ -35,12 +35,27 @@ void GGTrackTradeTransaction(const MqlTradeTransaction &trans,
   {
    if(trans.type == TRADE_TRANSACTION_REQUEST)
      {
-      if(request.magic != magic || request.action != TRADE_ACTION_DEAL) return;
-      logger.Info("GoldGuard trade request transaction: retcode=" +
+      if(request.magic != magic ||
+         (request.action != TRADE_ACTION_DEAL &&
+          request.action != TRADE_ACTION_SLTP)) return;
+      logger.Info("GoldGuard trade request transaction: action=" +
+                  EnumToString(request.action) + "; position=" +
+                  (string)request.position + "; retcode=" +
                   (string)result.retcode + "; request_id=" +
                   (string)result.request_id + "; order=" +
                   (string)result.order + "; deal=" + (string)result.deal +
                   "; comment=" + result.comment);
+      return;
+     }
+   if(trans.type == TRADE_TRANSACTION_POSITION)
+     {
+      if(trans.position == 0 || !PositionSelectByTicket(trans.position) ||
+         (ulong)PositionGetInteger(POSITION_MAGIC) != magic) return;
+      logger.Info("GoldGuard position transaction: ticket=" +
+                  (string)trans.position + "; symbol=" + trans.symbol +
+                  "; volume=" + (string)trans.volume +
+                  "; SL=" + (string)trans.price_sl +
+                  "; TP=" + (string)trans.price_tp);
       return;
      }
    if(trans.type != TRADE_TRANSACTION_DEAL_ADD || trans.deal == 0) return;

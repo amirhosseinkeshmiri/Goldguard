@@ -1,6 +1,6 @@
 # Trend Pullback Strategy V1 (Phase 5)
 
-GoldGuard 0.7.0 generates closed-bar signals; Phase 6 can execute a protected market order only when explicitly set to DEMO_LIVE on a demo account. All trend, pullback, confirmation, ATR, and swing calculations use validated **closed** `MqlRates` in oldest-to-newest order. The visible chart timeframe is irrelevant. A live strategy evaluation occurs only after BarManager reports a new M15 candle; each newly closed M15 bar is evaluated once. A separate one-time debug snapshot is not an actionable signal and does not affect counters.
+GoldGuard 0.8.0 retains the Phase 5 closed-bar Strategy V1 rules. Protected market entry remains demo-only in DEMO_LIVE mode; Phase 7 can optionally tighten the stop on owned positions without changing signal generation. All trend, pullback, confirmation, ATR, and swing calculations use validated **closed** `MqlRates` in oldest-to-newest order. The visible chart timeframe is irrelevant. A live strategy evaluation occurs only after BarManager reports a new M15 candle; each newly closed M15 bar is evaluated once. A separate one-time debug snapshot is not an actionable signal and does not affect counters.
 
 ## Inputs and history
 
