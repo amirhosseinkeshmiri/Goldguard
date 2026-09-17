@@ -1,0 +1,7 @@
+.DS_Store
+*.ex5
+*.log
+*.tmp
+*.bak
+.idea/
+.vscode/
