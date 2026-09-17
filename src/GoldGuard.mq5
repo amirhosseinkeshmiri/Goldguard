@@ -1,4 +1,4 @@
-#property description "GoldGuard Phase 4 read-only safety filters. Trading is not implemented."
+#property description "GoldGuard Phase 6 safe demo market execution. Real-account execution is unavailable."
 
 #include "Core/Config.mqh"
 #include "Core/Types.mqh"
@@ -15,8 +15,16 @@
 #include "Filters/SessionFilter.mqh"
 #include "Filters/VolatilityFilter.mqh"
 #include "Filters/FilterManager.mqh"
+#include "Strategy/StrategyMath.mqh"
+#include "Strategy/TrendDetector.mqh"
+#include "Strategy/PullbackDetector.mqh"
+#include "Strategy/StopPlanner.mqh"
+#include "Strategy/SignalEngine.mqh"
+#include "Execution/ExecutionValidator.mqh"
+#include "Execution/ExecutionTracker.mqh"
+#include "Execution/TradeExecutor.mqh"
 
-// Magic identifies GoldGuard-owned history; it is never used to submit trades.
+// Magic identifies GoldGuard-owned history, requests, and transactions.
 input ulong InpMagicNumber = 20260917;
 input bool  InpEnableDebugLogs = false;
 input bool  InpRequireDemoAccount = true;
@@ -38,6 +46,21 @@ input bool   InpVolatilityFilterEnabled = true;
 input int    InpVolatilityLookbackBars = 50;
 input int    InpMinVolatilitySamples = 20;
 input double InpMaxTrueRangeMedianMultiplier = 3.0;
+input bool   InpStrategyEnabled = true;
+input int    InpH1FastEmaPeriod = 50;
+input int    InpH1SlowEmaPeriod = 200;
+input int    InpH1AtrPeriod = 14;
+input double InpMinTrendSeparationATR = 0.10;
+input int    InpM15PullbackEmaPeriod = 20;
+input int    InpM15AtrPeriod = 14;
+input double InpMaxPullbackDepthATR = 0.75;
+input double InpMinConfirmationBodyRatio = 0.35;
+input int    InpSwingLookbackBars = 5;
+input double InpStopBufferATR = 0.25;
+input double InpInitialRiskReward = 2.0;
+input ENUM_GG_EXECUTION_MODE InpExecutionMode = GG_EXECUTION_CHECK_ONLY;
+input int InpMaxSignalAgeSeconds = 60;
+input int InpMaxDeviationPoints = 20;
 
 GoldGuardLogger       g_logger;
 GoldGuardRuntimeState g_runtime;
@@ -51,6 +74,216 @@ GGRiskHistorySnapshot g_riskHistory;
 GGRiskSnapshot        g_riskSnapshot;
 GGFilterConfig         g_filterConfig;
 GGFilterCache          g_filterCache;
+GGStrategyConfig       g_strategyConfig;
+GGExecutionConfig      g_executionConfig;
+
+void GGProcessApprovedExecution(const GGStrategySignal &signal)
+  {
+   g_runtime.executionCandidates++;
+   GGExecutionResult result;
+   ZeroMemory(result);
+   if(g_executionConfig.mode == GG_EXECUTION_DISABLED)
+     {
+      result.reason = GG_EXECUTION_DISABLED_REASON;
+      g_logger.Info("Signal approved but execution disabled; no OrderCheck or OrderSend");
+      return;
+     }
+   if(!g_runtime.executionConfigValid || !g_runtime.executionEngineReady)
+     {
+      result.reason = GG_EXECUTION_REJECT_INVALID_CONFIG;
+      GGLogExecutionRejected(signal, "Validator", result, "execution engine not ready", g_logger);
+      return;
+     }
+   if(GGExecutionIdentityUsed(g_runtime, _Symbol, InpMagicNumber,
+                              signal.signalBarTime, signal.direction))
+     {
+      result.reason = GG_EXECUTION_REJECT_DUPLICATE_SIGNAL;
+      g_runtime.executionDuplicateRejected++;
+      GGLogExecutionRejected(signal, "Validator", result, "attempt already recorded", g_logger);
+      return;
+     }
+   if(!GGSignalAgeValid(signal.generatedAtServer, TimeCurrent(),
+                        g_executionConfig.maxSignalAgeSeconds))
+     {
+      result.reason = GG_EXECUTION_REJECT_STALE_SIGNAL;
+      g_runtime.executionStaleRejected++;
+      GGLogExecutionRejected(signal, "Validator", result, "signal age exceeded", g_logger);
+      return;
+     }
+   if(g_executionConfig.mode == GG_EXECUTION_DEMO_LIVE &&
+      AccountInfoInteger(ACCOUNT_TRADE_MODE) != ACCOUNT_TRADE_MODE_DEMO)
+     {
+      result.reason = GG_EXECUTION_REJECT_NOT_DEMO;
+      GGLogExecutionRejected(signal, "Validator", result, "demo account required", g_logger);
+      return;
+     }
+   MqlTick fresh_tick;
+   int tick_error = 0;
+   if(!GGGetCurrentTick(_Symbol, fresh_tick, tick_error) ||
+      !GGExecutionTickValid(fresh_tick, TimeCurrent(),
+                            g_executionConfig.maxSignalAgeSeconds))
+     {
+      result.reason = GG_EXECUTION_REJECT_INVALID_TICK;
+      GGLogExecutionRejected(signal, "Fresh Tick", result,
+                             "SymbolInfoTick error=" + IntegerToString(tick_error), g_logger);
+      return;
+     }
+   GGFilterDecision fresh_filter;
+   if(!GGEvaluateCurrentConditions(_Symbol, g_filterConfig, g_filterCache,
+                                   g_runtime, fresh_filter))
+     {
+      result.reason = GG_EXECUTION_REJECT_FILTERS_CHANGED;
+      GGLogExecutionRejected(signal, "Fresh Filter", result,
+                             GGFilterReasonText(fresh_filter.reason), g_logger);
+      return;
+     }
+   GGRiskCandidate fresh_candidate;
+   fresh_candidate.symbol = _Symbol;
+   fresh_candidate.orderType = signal.direction == GG_SIGNAL_LONG ?
+                               ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   fresh_candidate.entryPrice = signal.direction == GG_SIGNAL_LONG ?
+                                fresh_tick.ask : fresh_tick.bid;
+   fresh_candidate.stopLossPrice = signal.stopLossPrice;
+   GGRiskDecision fresh_risk;
+   if(!GGEvaluateRisk(fresh_candidate, g_riskConfig, InpMagicNumber,
+                      g_runtime, g_riskHistory, g_riskSnapshot,
+                      fresh_risk, g_logger))
+     {
+      result.reason = GG_EXECUTION_REJECT_RISK_CHANGED;
+      GGLogExecutionRejected(signal, "Fresh Risk", result,
+                             "EXECUTION_REJECTED_BY_FRESH_RISK: " +
+                             GGRiskReasonText(fresh_risk.reason), g_logger);
+      return;
+     }
+   double fresh_target = 0.0;
+   if(!GGPlanResearchTarget(_Symbol, signal.direction,
+                            fresh_candidate.entryPrice, signal.stopLossPrice,
+                            signal.suggestedRiskReward, fresh_target))
+     {
+      result.reason = GG_EXECUTION_REJECT_INVALID_TARGET;
+      GGLogExecutionRejected(signal, "Validator", result,
+                             "fresh target calculation failed", g_logger);
+      return;
+     }
+   MqlTick validation_tick;
+   tick_error = 0;
+   if(!GGGetCurrentTick(_Symbol, validation_tick, tick_error) ||
+      !GGExecutionTickValid(validation_tick, TimeCurrent(),
+                            g_executionConfig.maxSignalAgeSeconds) ||
+      validation_tick.time_msc != fresh_tick.time_msc ||
+      validation_tick.bid != fresh_tick.bid ||
+      validation_tick.ask != fresh_tick.ask)
+     {
+      result.reason = GG_EXECUTION_REJECT_INVALID_TICK;
+      GGLogExecutionRejected(signal, "Fresh Tick", result,
+                             "price changed after final risk sizing; no retry", g_logger);
+      return;
+     }
+   GGExecutionSymbolRules rules;
+   ENUM_ORDER_TYPE_FILLING filling = ORDER_FILLING_FOK;
+   if(!GGValidateExecutionPlan(_Symbol, signal, g_executionConfig,
+                               g_runtime, validation_tick, fresh_risk, fresh_target,
+                               rules, filling, result, g_logger))
+     {
+      if(result.reason == GG_EXECUTION_REJECT_STALE_SIGNAL)
+         g_runtime.executionStaleRejected++;
+      GGLogExecutionRejected(signal, "Validator", result, "final plan failed", g_logger);
+      return;
+     }
+   GGExecuteProtectedMarketRequest(_Symbol, InpMagicNumber, signal,
+                                   g_executionConfig, rules, filling,
+                                   validation_tick, fresh_risk, fresh_target,
+                                   g_runtime, result, g_logger);
+   if(result.reason != GG_EXECUTION_OK &&
+      result.reason != GG_EXECUTION_ACCEPTED_UNCONFIRMED &&
+      result.reason != GG_EXECUTION_REJECT_PARTIAL_FILL)
+      GGLogExecutionRejected(signal,
+                             result.orderSendCalled ? "Server" : "OrderCheck",
+                             result, result.brokerComment, g_logger);
+  }
+
+void GGProcessStrategySignal(const GGStrategySignal &signal)
+  {
+   if(g_runtime.lastStrategySignalBarTime == signal.signalBarTime)
+      return;
+   g_runtime.lastStrategySignalBarTime = signal.signalBarTime;
+   g_runtime.lastStrategySignalDirection = signal.direction;
+   if(signal.direction == GG_SIGNAL_LONG) g_runtime.longSignals++;
+   else if(signal.direction == GG_SIGNAL_SHORT) g_runtime.shortSignals++;
+   g_logger.Info("Strategy signal: " + GGSignalText(signal.direction) +
+                 "; closed M15 bar=" +
+                 TimeToString(signal.signalBarTime, TIME_DATE | TIME_MINUTES) +
+                 "; suggested stop=" + (string)signal.stopLossPrice);
+   MqlTick tick;
+   int error = 0;
+   if(!GGGetCurrentTick(_Symbol, tick, error) ||
+      !MathIsValidNumber(tick.bid) || !MathIsValidNumber(tick.ask) ||
+      tick.bid <= 0.0 || tick.ask <= 0.0 || tick.ask < tick.bid)
+     {
+      g_logger.Warning("SIGNAL_INVALIDATED_BY_INVALID_TICK: current tick unavailable or invalid; error=" +
+                       IntegerToString(error));
+      return;
+     }
+   const double entry = signal.direction == GG_SIGNAL_LONG ? tick.ask : tick.bid;
+   if((signal.direction == GG_SIGNAL_LONG && signal.stopLossPrice >= entry) ||
+      (signal.direction == GG_SIGNAL_SHORT && signal.stopLossPrice <= entry))
+     {
+      g_logger.Warning("SIGNAL_INVALIDATED_BY_ENTRY_DRIFT: stop is on wrong side of current entry");
+      return;
+     }
+   double target = 0.0;
+   if(!GGPlanResearchTarget(_Symbol, signal.direction, entry,
+                            signal.stopLossPrice, signal.suggestedRiskReward,
+                            target))
+     {
+      g_logger.Warning("SIGNAL_PLAN_INVALID: research target unavailable");
+      return;
+     }
+   GGFilterDecision filter_decision;
+   if(!GGEvaluateCurrentConditions(_Symbol, g_filterConfig, g_filterCache,
+                                   g_runtime, filter_decision))
+     {
+      g_runtime.filterRejectedSignals++;
+      g_logger.Warning("SIGNAL_REJECTED_BY_FILTERS: " +
+                       GGFilterReasonText(filter_decision.reason) +
+                       "; direction=" + GGSignalText(signal.direction) +
+                       "; signal bar=" +
+                       TimeToString(signal.signalBarTime, TIME_DATE | TIME_MINUTES));
+      return;
+     }
+   GGRiskCandidate candidate;
+   candidate.symbol = _Symbol;
+   candidate.orderType = signal.direction == GG_SIGNAL_LONG ?
+                         ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+   candidate.entryPrice = entry;
+   candidate.stopLossPrice = signal.stopLossPrice;
+   GGRiskDecision risk_decision;
+   if(!GGEvaluateRisk(candidate, g_riskConfig, InpMagicNumber,
+                      g_runtime, g_riskHistory, g_riskSnapshot,
+                      risk_decision, g_logger))
+     {
+      g_runtime.riskRejectedSignals++;
+      g_logger.Warning("SIGNAL_REJECTED_BY_RISK: " +
+                       GGRiskReasonText(risk_decision.reason) +
+                       "; direction=" + GGSignalText(signal.direction) +
+                       "; signal bar=" +
+                       TimeToString(signal.signalBarTime, TIME_DATE | TIME_MINUTES));
+      return;
+     }
+   g_runtime.riskApprovedSignals++;
+   g_logger.Info("===== GOLDGUARD APPROVED SIGNAL =====");
+   g_logger.Info("Direction: " + GGSignalText(signal.direction) +
+                 "; Signal Bar: " +
+                 TimeToString(signal.signalBarTime, TIME_DATE | TIME_MINUTES));
+   g_logger.Info("Entry Reference: " + (string)entry +
+                 "; Stop: " + (string)signal.stopLossPrice +
+                 "; Suggested Target: " + (string)target);
+   g_logger.Info("Filter Result: PASS; Risk Result: APPROVED");
+   g_logger.Info("Final Volume: " + (string)risk_decision.finalVolume +
+                 "; Estimated Loss: " + (string)risk_decision.estimatedLossMoney +
+                 "; Estimated Risk %: " + (string)risk_decision.estimatedRiskPercent);
+   GGProcessApprovedExecution(signal);
+  }
 
 int OnInit()
   {
@@ -107,6 +340,41 @@ int OnInit()
                              g_runtime, g_filterCache, g_logger);
    GGMaybeRunFilterDiagnostic(InpEnableDebugLogs, _Symbol, g_filterConfig,
                               g_runtime, g_filterCache, g_logger);
+   g_strategyConfig.enabled = InpStrategyEnabled;
+   g_strategyConfig.h1FastEmaPeriod = InpH1FastEmaPeriod;
+   g_strategyConfig.h1SlowEmaPeriod = InpH1SlowEmaPeriod;
+   g_strategyConfig.h1AtrPeriod = InpH1AtrPeriod;
+   g_strategyConfig.minTrendSeparationATR = InpMinTrendSeparationATR;
+   g_strategyConfig.m15PullbackEmaPeriod = InpM15PullbackEmaPeriod;
+   g_strategyConfig.m15AtrPeriod = InpM15AtrPeriod;
+   g_strategyConfig.maxPullbackDepthATR = InpMaxPullbackDepthATR;
+   g_strategyConfig.minConfirmationBodyRatio = InpMinConfirmationBodyRatio;
+   g_strategyConfig.swingLookbackBars = InpSwingLookbackBars;
+   g_strategyConfig.stopBufferATR = InpStopBufferATR;
+   g_strategyConfig.initialRiskReward = InpInitialRiskReward;
+   GGRefreshStrategyReadiness(g_strategyConfig, InpHistoryBars, g_runtime);
+   if(InpStrategyEnabled && !g_runtime.strategyConfigValid)
+      g_logger.Error("Strategy configuration invalid; engine fails closed");
+   if(InpStrategyEnabled && !g_runtime.strategySelfCheckPassed)
+      g_logger.Error("Strategy synthetic self-check failed; engine fails closed");
+   GGLogStrategyConfig(g_strategyConfig, InpHistoryBars, g_runtime, g_logger);
+   GGMaybeStrategySnapshot(InpEnableDebugLogs, _Symbol, InpHistoryBars,
+                           g_strategyConfig, g_m15, g_h1,
+                           g_runtime, g_logger);
+   g_executionConfig.mode = InpExecutionMode;
+   g_executionConfig.maxSignalAgeSeconds = InpMaxSignalAgeSeconds;
+   g_executionConfig.maxDeviationPoints = InpMaxDeviationPoints;
+   GGRefreshExecutionReadiness(_Symbol, g_executionConfig, g_runtime, g_logger);
+   g_logger.Info("===== GoldGuard Execution Engine =====");
+   g_logger.Info("Version: " + GOLDGUARD_SEMANTIC_VERSION);
+   g_logger.Info("Execution Mode: " + GGExecutionModeText(g_executionConfig.mode));
+   g_logger.Info("REAL ACCOUNT EXECUTION: NOT AVAILABLE IN PHASE 6");
+   g_logger.Info("Demo Live Execution: " +
+                 (g_executionConfig.mode == GG_EXECUTION_DEMO_LIVE &&
+                  AccountInfoInteger(ACCOUNT_TRADE_MODE) == ACCOUNT_TRADE_MODE_DEMO ?
+                  "YES" : "NO"));
+   g_logger.Info("Execution Engine Ready: " +
+                 (g_runtime.executionEngineReady ? "YES" : "NO"));
    g_logger.Info("Initialization successful");
    return INIT_SUCCEEDED;
   }
@@ -116,6 +384,7 @@ void OnTick()
    if(!g_runtime.initialized)
       return;
    GoldGuardRecordTick(g_runtime);
+   const ulong previous_m15_events = g_m15.newBarEvents;
    const bool was_ready = g_runtime.marketDataReady;
    GGUpdateBarManager(_Symbol, InpHistoryBars, g_m15, g_h1, g_logger);
    g_runtime.m15Ready = g_m15.historyReady && g_m15.primed;
@@ -136,6 +405,46 @@ void OnTick()
    GGMonitorFilters(_Symbol, g_filterConfig, g_runtime, g_filterCache, g_logger);
    GGMaybeRunFilterDiagnostic(InpEnableDebugLogs, _Symbol, g_filterConfig,
                               g_runtime, g_filterCache, g_logger);
+   const bool strategy_was_ready = g_runtime.strategyEngineReady;
+   GGRefreshStrategyReadiness(g_strategyConfig, InpHistoryBars, g_runtime);
+   if(g_runtime.strategyEngineReady != strategy_was_ready)
+      g_logger.Info("Strategy Engine Ready: " +
+                    (g_runtime.strategyEngineReady ? "YES" : "NO"));
+   GGMaybeStrategySnapshot(InpEnableDebugLogs, _Symbol, InpHistoryBars,
+                           g_strategyConfig, g_m15, g_h1,
+                           g_runtime, g_logger);
+   const bool execution_was_ready = g_runtime.executionEngineReady;
+   GGRefreshExecutionReadiness(_Symbol, g_executionConfig, g_runtime, g_logger);
+   if(g_runtime.executionEngineReady != execution_was_ready)
+      g_logger.Info("Execution Engine Ready: " +
+                    (g_runtime.executionEngineReady ? "YES" : "NO"));
+   if(g_strategyConfig.enabled && g_m15.newBarEvents > previous_m15_events &&
+      g_m15.lastClosedBarTime > 0 &&
+      g_runtime.lastStrategyEvaluatedM15BarTime != g_m15.lastClosedBarTime)
+     {
+      g_runtime.lastStrategyEvaluatedM15BarTime = g_m15.lastClosedBarTime;
+      g_runtime.strategyEvaluations++;
+      GGStrategyEvaluation evaluation;
+      GGEvaluateClosedM15(_Symbol, InpHistoryBars, g_strategyConfig,
+                          g_m15, g_h1, g_runtime, evaluation, g_logger);
+      if(evaluation.signalFound)
+        {
+         evaluation.signal.generatedAtServer = TimeCurrent();
+         GGProcessStrategySignal(evaluation.signal);
+        }
+      else
+         g_logger.Debug("Strategy no signal on closed M15 " +
+                        TimeToString(g_m15.lastClosedBarTime,
+                                     TIME_DATE | TIME_MINUTES) +
+                        "; reason=" + GGStrategyReasonText(evaluation.reason));
+     }
+  }
+
+void OnTradeTransaction(const MqlTradeTransaction &trans,
+                        const MqlTradeRequest &request,
+                        const MqlTradeResult &result)
+  {
+   GGTrackTradeTransaction(trans, request, result, InpMagicNumber, g_logger);
   }
 
 void OnDeinit(const int reason)
@@ -154,5 +463,28 @@ void OnDeinit(const int reason)
                  (g_runtime.drawdownBreached ? "YES" : "NO"));
    g_logger.Info("Filter engine ready at removal: " +
                  (g_runtime.filterEngineReady ? "YES" : "NO"));
+   g_logger.Info("Strategy engine ready at removal: " +
+                 (g_runtime.strategyEngineReady ? "YES" : "NO"));
+   g_logger.Info("Strategy evaluations/long/short signals: " +
+                 (string)g_runtime.strategyEvaluations + "/" +
+                 (string)g_runtime.longSignals + "/" +
+                 (string)g_runtime.shortSignals);
+   g_logger.Info("Filter-rejected/risk-rejected/risk-approved signals: " +
+                 (string)g_runtime.filterRejectedSignals + "/" +
+                 (string)g_runtime.riskRejectedSignals + "/" +
+                 (string)g_runtime.riskApprovedSignals);
+   g_logger.Info("Execution candidates/duplicate/stale rejections: " +
+                 (string)g_runtime.executionCandidates + "/" +
+                 (string)g_runtime.executionDuplicateRejected + "/" +
+                 (string)g_runtime.executionStaleRejected);
+   g_logger.Info("Order checks/passed/rejected: " +
+                 (string)g_runtime.orderChecks + "/" +
+                 (string)g_runtime.orderCheckPassed + "/" +
+                 (string)g_runtime.orderCheckRejected);
+   g_logger.Info("OrderSend attempts/executed/partial/server rejected: " +
+                 (string)g_runtime.orderSendAttempts + "/" +
+                 (string)g_runtime.ordersExecuted + "/" +
+                 (string)g_runtime.partialFills + "/" +
+                 (string)g_runtime.serverRejectedExecutions);
    GoldGuardResetRuntimeState(g_runtime);
   }

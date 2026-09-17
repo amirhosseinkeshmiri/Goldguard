@@ -1,6 +1,6 @@
 # Testing
 
-No performance backtest results exist. Phase 2 tests validate only market-data infrastructure.
+No performance backtest results or Phase 6 runtime execution results exist. Earlier sections document historical phase checks; use the Phase 6 procedure below for current behavior.
 
 ## Manual MT5 check
 
@@ -11,11 +11,11 @@ No performance backtest results exist. Phase 2 tests validate only market-data i
 5. Compare the latest closed M15 and H1 bar time, open, high, low, and close against each timeframe's MT5 Data Window. Shift 0 is forming; compare with shift 1.
 6. Keep the EA attached through the next M15 boundary. Check for exactly one `New M15 bar detected` log and one log of the newly closed M15 candle, despite repeated ticks.
 7. If practical, keep it through an hourly boundary. Exactly one H1 event should appear; simultaneous M15 and H1 events are valid.
-8. Confirm zero GoldGuard orders and positions. Remove the EA and check deinitialization and event counts.
+8. In the default CHECK_ONLY mode, confirm zero new GoldGuard orders and positions. Remove the EA and check deinitialization and event counts.
 
 ## Strategy Tester infrastructure check
 
-Run GoldGuard in the MT5 Strategy Tester on historical data with debug logging enabled. Accelerate simulated time through multiple M15 and H1 boundaries. Confirm one event per timeframe per transition, no event on initial attachment, correct newly closed bars, and no trades. This is an infrastructure check, not a profitability backtest.
+Run GoldGuard in the MT5 Strategy Tester on historical data with debug logging enabled. Accelerate simulated time through multiple M15 and H1 boundaries. Confirm one event per timeframe per transition, no event on initial attachment, correct newly closed bars, and no trades in CHECK_ONLY mode. This is an infrastructure check, not a profitability backtest.
 
 ## Phase 3 risk checks
 
@@ -30,7 +30,7 @@ For development or Strategy Tester validation of hypothetical requests, check:
 - Daily and weekly realized-loss thresholds, runtime drawdown, consecutive completed-loss count, trades/day, and open GoldGuard position count each reject at their configured threshold.
 - Missing or ambiguous history rejects candidates. Partial closes of one position ID count as one completed lifecycle.
 
-The RiskGuards module includes a small pure guard-math self-check. Do not open losing live or demo trades to force guard tests or alter account balances. Strategy Tester is for stability and safety checks only; GoldGuard executes no trades.
+The RiskGuards module includes a small pure guard-math self-check. Do not open losing live or demo trades to force guard tests or alter account balances. Strategy Tester is for stability and safety checks only; the default CHECK_ONLY mode executes no trades.
 
 ## Phase 4 safety filter checks
 
@@ -43,4 +43,31 @@ On a demo account, attach GoldGuard with default filter settings and debug logs 
 - **Volatility:** With sufficient closed M15 history, latest TR / median prior TR within 3.0 passes; above 3.0 returns `VOLATILITY_TOO_HIGH`. Missing context or too few positive TR samples returns `VOLATILITY_DATA_UNAVAILABLE`. The newest closed bar must not contribute to its own baseline.
 - **Configuration:** Set an enabled lookback below its minimum samples or a multiplier above 10.0. Expect Filter Engine Ready = NO and `INVALID_CONFIG`; restore defaults.
 
-If Strategy Tester is available, run it to inspect filter state transitions, new-M15 baseline refresh, overnight and closed-session behavior, and **zero trades**. The checks assess infrastructure, not profitability.
+If Strategy Tester is available, run it in CHECK_ONLY mode to inspect filter state transitions, new-M15 baseline refresh, overnight and closed-session behavior, and **zero trades**. The checks assess infrastructure, not profitability.
+
+## Phase 5 Strategy V1 checks
+
+Use default configuration with `InpHistoryBars = 500`. Invalid parameter values or history shorter than the configured slow EMA plus 100 bars must leave Strategy Engine Ready = NO. The internal synthetic self-check covers EMA/SMA seeding, Wilder ATR, bullish/bearish/neutral trend classification, valid long/short pullbacks, excessive depth, weak body, failed long/short breakout, and outward tick alignment. It must pass before strategy readiness becomes YES.
+
+For a manual check, compare H1 close-based EMA50/EMA200 and ATR14 on the latest **closed** candle with chart indicators that have sufficient warmup history. Initialization differences may cause small deviations. Compare the M15 EMA20 and ATR14 values aligned to both pullback and confirmation closed candles; confirm no shift-0 data affects a result.
+
+In a Strategy Tester run with debug logs enabled, check a bullish and bearish H1 context and a neutral context. For long and short setups verify EMA touch, maximum pullback depth, confirmation direction, EMA reclaim, previous candle high/low break, and body ratio. Confirm the swing stop uses the latest configured number of closed M15 candles, adds the ATR buffer outward, and aligns to tick size. Check entry drift invalidation without moving the stop.
+
+Confirm one live evaluation per new M15 event and no duplicate signal on repeated ticks. The one-time startup snapshot is explicitly non-actionable and does not increment live counters. At an hourly boundary, H1 state must refresh before M15 strategy evaluation. Test filter rejection, risk rejection, and risk approval paths; a risk evaluation must occur only after a fresh filter PASS. An approved signal must log direction, entry reference, stop, 2R target, and RiskManager volume. In CHECK_ONLY mode, verify OrderCheck diagnostics, **ORDER NOT SENT**, and zero GoldGuard positions. Do not use an optimizer or infer profitability from these infrastructure checks.
+
+## Phase 6 execution checks
+
+Start on an MT5 demo account with `InpExecutionMode=GG_EXECUTION_CHECK_ONLY` (the default). Wait for a naturally occurring Strategy V1 signal; do not weaken the strategy or inject a synthetic trade signal. A fully approved signal should show a fresh filter and risk PASS, a selected filling policy, `OrderCheck` diagnostics, `EXECUTION CHECK PASSED`, and `ORDER NOT SENT`. Confirm zero new positions. OrderCheck passing is only a preflight result; it does not guarantee execution.
+
+Check the following on a test account or with the module's deterministic self-checks where practical:
+
+- Invalid execution mode, signal age outside 1–300 seconds, or deviation outside 0–1000 points leaves Execution Engine Ready = NO. Signal age over the configured maximum rejects before OrderCheck.
+- DEMO_LIVE + REAL or CONTEST fails the hard demo gate, including with `InpRequireDemoAccount=false`; never test by sending on a funded account.
+- The same symbol, magic, signal bar, and direction is checked/sent at most once per EA run. Failure, requote, timeout, or partial fill never retries automatically. The lock is runtime-scoped and is lost on restart.
+- An invalid or changed bid/ask/time/time_msc rejects. A fresh filter failure logs the exact filter reason. A fresh RiskManager rejection logs the exact risk reason; approved final volume must equal its latest result. Existing positions, loss guards, and count limits remain authoritative.
+- Missing market-order, SL, or TP capability; disabled/close-only/wrong-direction trade mode; unsupported filling; off-grid or incorrectly sided SL/TP; and stops/freeze-distance violations all reject. Strategy SL must stay unchanged. TP must use the final entry and configured R, aligned outward to tick size.
+- Filling self-check covers Market FOK, IOC, no eligible fill, and FOK priority; Exchange FOK, IOC, and RETURN fallback. Instant/Request use FOK. Market never uses RETURN.
+- `OrderCalcMargin` failure and `OrderCheck` false/nonzero retcode prevent `OrderSend`. CHECK_ONLY must never call `OrderSend`. `OrderSend()==true` does not prove completion; inspect server retcode. DONE, DONE_PARTIAL, PLACED, and rejection/error paths must log distinct outcomes. A partial fill never triggers a remainder request.
+- `OnTradeTransaction` should log only GoldGuard magic-related request/deal events and must not trigger a retry or position action.
+
+Only after a successful CHECK_ONLY observation, manually switch to `GG_EXECUTION_DEMO_LIVE` on a demo account and wait for a natural signal. Verify one send attempt, initial SL and TP, magic number, RiskManager volume, valid fill policy, and recorded retcode. Run Strategy Tester on historical gold data in CHECK_ONLY and, where supported, demo-like execution modes; check one attempt per signal and no duplicates. No Phase 6 live runtime or Strategy Tester result is claimed until those runs are actually performed.

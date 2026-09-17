@@ -34,6 +34,38 @@ struct GoldGuardRuntimeState
    datetime lastFilterEvaluationTime;
    datetime lastFilterLogTime;
    datetime lastFilterBaselineAttemptTime;
+   bool     strategyEngineChecked;
+   bool     strategyEngineReady;
+   bool     strategyConfigValid;
+   bool     strategySelfCheckPassed;
+   bool     strategySnapshotPerformed;
+   datetime lastStrategyEvaluatedM15BarTime;
+   datetime lastStrategySignalBarTime;
+   ENUM_GG_SIGNAL_DIRECTION lastStrategySignalDirection;
+   ulong    strategyEvaluations;
+   ulong    longSignals;
+   ulong    shortSignals;
+   ulong    filterRejectedSignals;
+   ulong    riskRejectedSignals;
+   ulong    riskApprovedSignals;
+   bool     executionEngineChecked;
+   bool     executionEngineReady;
+   bool     executionConfigValid;
+   bool     executionAttempted;
+   string   lastExecutionSymbol;
+   ulong    lastExecutionMagic;
+   datetime lastExecutionSignalBarTime;
+   ENUM_GG_SIGNAL_DIRECTION lastExecutionDirection;
+   ulong    executionCandidates;
+   ulong    executionDuplicateRejected;
+   ulong    executionStaleRejected;
+   ulong    orderChecks;
+   ulong    orderCheckPassed;
+   ulong    orderCheckRejected;
+   ulong    orderSendAttempts;
+   ulong    ordersExecuted;
+   ulong    partialFills;
+   ulong    serverRejectedExecutions;
   };
 
 void GoldGuardResetRuntimeState(GoldGuardRuntimeState &state)
@@ -69,6 +101,38 @@ void GoldGuardResetRuntimeState(GoldGuardRuntimeState &state)
    state.lastFilterEvaluationTime = 0;
    state.lastFilterLogTime = 0;
    state.lastFilterBaselineAttemptTime = 0;
+   state.strategyEngineChecked = false;
+   state.strategyEngineReady = false;
+   state.strategyConfigValid = false;
+   state.strategySelfCheckPassed = false;
+   state.strategySnapshotPerformed = false;
+   state.lastStrategyEvaluatedM15BarTime = 0;
+   state.lastStrategySignalBarTime = 0;
+   state.lastStrategySignalDirection = GG_SIGNAL_NONE;
+   state.strategyEvaluations = 0;
+   state.longSignals = 0;
+   state.shortSignals = 0;
+   state.filterRejectedSignals = 0;
+   state.riskRejectedSignals = 0;
+   state.riskApprovedSignals = 0;
+   state.executionEngineChecked = false;
+   state.executionEngineReady = false;
+   state.executionConfigValid = false;
+   state.executionAttempted = false;
+   state.lastExecutionSymbol = "";
+   state.lastExecutionMagic = 0;
+   state.lastExecutionSignalBarTime = 0;
+   state.lastExecutionDirection = GG_SIGNAL_NONE;
+   state.executionCandidates = 0;
+   state.executionDuplicateRejected = 0;
+   state.executionStaleRejected = 0;
+   state.orderChecks = 0;
+   state.orderCheckPassed = 0;
+   state.orderCheckRejected = 0;
+   state.orderSendAttempts = 0;
+   state.ordersExecuted = 0;
+   state.partialFills = 0;
+   state.serverRejectedExecutions = 0;
   }
 
 void GoldGuardInitializeRuntimeState(GoldGuardRuntimeState &state)

@@ -221,4 +221,199 @@ struct GGFilterDecision
    double volatilityRatio;
   };
 
+enum ENUM_GG_TREND_DIRECTION
+  {
+   GG_TREND_NONE,
+   GG_TREND_BULLISH,
+   GG_TREND_BEARISH
+  };
+
+enum ENUM_GG_SIGNAL_DIRECTION
+  {
+   GG_SIGNAL_NONE,
+   GG_SIGNAL_LONG,
+   GG_SIGNAL_SHORT
+  };
+
+enum ENUM_GG_STRATEGY_REASON
+  {
+   GG_STRATEGY_OK,
+   GG_STRATEGY_DISABLED,
+   GG_STRATEGY_INVALID_CONFIG,
+   GG_STRATEGY_INSUFFICIENT_HISTORY,
+   GG_STRATEGY_DATA_NOT_READY,
+   GG_STRATEGY_NO_H1_TREND,
+   GG_STRATEGY_NO_PULLBACK_TOUCH,
+   GG_STRATEGY_PULLBACK_TOO_DEEP,
+   GG_STRATEGY_CONFIRMATION_DIRECTION_FAILED,
+   GG_STRATEGY_CONFIRMATION_EMA_FAILED,
+   GG_STRATEGY_CONFIRMATION_BREAK_FAILED,
+   GG_STRATEGY_CONFIRMATION_BODY_WEAK,
+   GG_STRATEGY_STOP_INVALID,
+   GG_STRATEGY_STOP_TOO_CLOSE,
+   GG_STRATEGY_SIGNAL_LONG,
+   GG_STRATEGY_SIGNAL_SHORT
+  };
+
+struct GGStrategyConfig
+  {
+   bool enabled;
+   int h1FastEmaPeriod;
+   int h1SlowEmaPeriod;
+   int h1AtrPeriod;
+   double minTrendSeparationATR;
+   int m15PullbackEmaPeriod;
+   int m15AtrPeriod;
+   double maxPullbackDepthATR;
+   double minConfirmationBodyRatio;
+   int swingLookbackBars;
+   double stopBufferATR;
+   double initialRiskReward;
+  };
+
+struct GGTrendResult
+  {
+   ENUM_GG_TREND_DIRECTION direction;
+   double h1Close;
+   double fastEma;
+   double previousFastEma;
+   double slowEma;
+   double atr;
+   double separation;
+   double separationATR;
+  };
+
+struct GGPullbackResult
+  {
+   bool valid;
+   ENUM_GG_SIGNAL_DIRECTION direction;
+   datetime pullbackBarTime;
+   datetime confirmationBarTime;
+   double pullbackEma;
+   double confirmationEma;
+   double pullbackAtr;
+   double confirmationAtr;
+   double pullbackDepth;
+   double confirmationBodyRatio;
+   bool touchPassed;
+   bool depthPassed;
+   bool directionPassed;
+   bool emaPassed;
+   bool breakPassed;
+   bool bodyPassed;
+  };
+
+struct GGStrategySignal
+  {
+   ENUM_GG_SIGNAL_DIRECTION direction;
+   datetime signalBarTime;
+   datetime generatedAtServer;
+   double stopLossPrice;
+   double swingPrice;
+   double stopDistanceFromClose;
+   double stopDistanceATR;
+   double suggestedRiskReward;
+   ENUM_GG_TREND_DIRECTION h1Trend;
+   double h1FastEma;
+   double h1SlowEma;
+   double h1Atr;
+   double m15Ema;
+   double m15Atr;
+   double confirmationBodyRatio;
+  };
+
+enum ENUM_GG_EXECUTION_MODE
+  {
+   GG_EXECUTION_DISABLED = 0,
+   GG_EXECUTION_CHECK_ONLY,
+   GG_EXECUTION_DEMO_LIVE
+  };
+
+enum ENUM_GG_EXECUTION_REASON
+  {
+   GG_EXECUTION_OK,
+   GG_EXECUTION_DISABLED_REASON,
+   GG_EXECUTION_REJECT_INVALID_CONFIG,
+   GG_EXECUTION_REJECT_NOT_DEMO,
+   GG_EXECUTION_REJECT_ENVIRONMENT_NOT_READY,
+   GG_EXECUTION_REJECT_MARKET_DATA_NOT_READY,
+   GG_EXECUTION_REJECT_FILTER_ENGINE_NOT_READY,
+   GG_EXECUTION_REJECT_RISK_ENGINE_NOT_READY,
+   GG_EXECUTION_REJECT_STRATEGY_ENGINE_NOT_READY,
+   GG_EXECUTION_REJECT_STALE_SIGNAL,
+   GG_EXECUTION_REJECT_DUPLICATE_SIGNAL,
+   GG_EXECUTION_REJECT_INVALID_DIRECTION,
+   GG_EXECUTION_REJECT_INVALID_VOLUME,
+   GG_EXECUTION_REJECT_INVALID_STOP,
+   GG_EXECUTION_REJECT_INVALID_TARGET,
+   GG_EXECUTION_REJECT_MARKET_ORDERS_NOT_ALLOWED,
+   GG_EXECUTION_REJECT_DIRECTION_NOT_ALLOWED,
+   GG_EXECUTION_REJECT_INVALID_TICK,
+   GG_EXECUTION_REJECT_FILTERS_CHANGED,
+   GG_EXECUTION_REJECT_RISK_CHANGED,
+   GG_EXECUTION_REJECT_FILL_POLICY_UNAVAILABLE,
+   GG_EXECUTION_REJECT_ORDERCHECK_FAILED,
+   GG_EXECUTION_REJECT_ORDERCHECK_RETCODE,
+   GG_EXECUTION_REJECT_ORDERSEND_FAILED,
+   GG_EXECUTION_REJECT_SERVER_REJECTED,
+   GG_EXECUTION_REJECT_PARTIAL_FILL,
+   GG_EXECUTION_ACCEPTED_UNCONFIRMED
+  };
+
+struct GGExecutionConfig
+  {
+   ENUM_GG_EXECUTION_MODE mode;
+   int maxSignalAgeSeconds;
+   int maxDeviationPoints;
+  };
+
+struct GGExecutionSymbolRules
+  {
+   long orderMode;
+   long tradeMode;
+   long executionMode;
+   long fillingMode;
+   long stopsLevel;
+   long freezeLevel;
+   double point;
+   double tickSize;
+   double volumeMin;
+   double volumeMax;
+   double volumeStep;
+  };
+
+struct GGExecutionResult
+  {
+   bool attempted;
+   bool orderCheckPassed;
+   bool orderSendCalled;
+   bool executed;
+   bool partial;
+   ENUM_GG_EXECUTION_REASON reason;
+   datetime signalBarTime;
+   ENUM_ORDER_TYPE orderType;
+   ENUM_ORDER_TYPE_FILLING filling;
+   double requestedVolume;
+   double requestedSL;
+   double requestedTP;
+   double referencePrice;
+   double filledPrice;
+   double filledVolume;
+   uint checkRetcode;
+   uint serverRetcode;
+   ulong orderTicket;
+   ulong dealTicket;
+   uint requestId;
+   string brokerComment;
+  };
+
+struct GGStrategyEvaluation
+  {
+   bool signalFound;
+   ENUM_GG_STRATEGY_REASON reason;
+   GGTrendResult trend;
+   GGPullbackResult pullback;
+   GGStrategySignal signal;
+  };
+
 #endif
