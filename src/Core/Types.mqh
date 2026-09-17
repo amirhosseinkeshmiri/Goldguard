@@ -386,8 +386,10 @@ struct GGExecutionSymbolRules
 struct GGExecutionResult
   {
    bool attempted;
+   bool orderCheckCalled;
    bool orderCheckPassed;
    bool orderSendCalled;
+   bool orderSendReturned;
    bool executed;
    bool partial;
    ENUM_GG_EXECUTION_REASON reason;
@@ -400,6 +402,7 @@ struct GGExecutionResult
    double referencePrice;
    double filledPrice;
    double filledVolume;
+   double projectedMargin;
    uint checkRetcode;
    uint serverRetcode;
    ulong orderTicket;
@@ -442,6 +445,9 @@ struct GGManagedPosition
    double lastRequestedSL;
    double lastLoggedBreakEvenSL;
    double lastLoggedTrailingSL;
+   string lastRequestedSource;
+   double lastCheckedSL;
+   double lastConfirmedSL;
    datetime lastModificationTime;
    datetime lastClosedM15Time;
    bool seenInScan;

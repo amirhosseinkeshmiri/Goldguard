@@ -1,6 +1,6 @@
 # Architecture
 
-Phase 7 adds optional safer-stop management and restart recovery to the existing Market Data, Filter, Risk, Strategy, and Execution engines. MarketData reads and validates `MqlRates`, current ticks, and synchronization state. BarManager owns separate M15 and H1 opening-time baselines, history readiness, and new-bar event counts.
+Phase 8 adds observer-only research journaling and performance metrics to the existing Market Data, Filter, Risk, Strategy, Execution, and PositionManager pipeline. MarketData reads and validates `MqlRates`, current ticks, and synchronization state. BarManager owns separate M15 and H1 opening-time baselines, history readiness, and new-bar event counts.
 
 ```text
 Market Data → SignalEngine → FilterManager → RiskManager → ExecutionValidator → TradeExecutor
@@ -25,7 +25,7 @@ FilterManager is the future Strategy's market-condition decision entry point. Sp
 
 The current/forming bar is shift 0. The latest closed bar is shift 1. Historical closed-bar arrays exclude shift 0 and are indexed oldest to newest after explicit non-series indexing and chronological validation; gaps across market closures are allowed. A first successful read primes the baseline without emitting an event. Subsequent opening-time changes commit state once before any debug log, preventing duplicate events. Unsynchronized or incomplete history is retried on later ticks without blocking initialization. Data readiness requires both timeframes and remains distinct from Phase 1 environment readiness.
 
-Broker contract specifications remain runtime-discovered and never hardcoded. Environment, market-data, risk, filter, and strategy readiness are distinct diagnostics. No MetaTrader indicator handles are used. Execution is restricted to explicitly enabled demo market orders. The demo-account safety gate remains enabled by default. Project semantic version is 0.8.0; `#property version` remains omitted before GoldGuard 1.0.
+Broker contract specifications remain runtime-discovered and never hardcoded. Environment, market-data, risk, filter, and strategy readiness are distinct diagnostics. No MetaTrader indicator handles are used. Execution is restricted to explicitly enabled demo market orders. The demo-account safety gate remains enabled by default. Project semantic version is 0.9.0; `#property version` remains omitted before GoldGuard 1.0.
 
 ## Current directional flow
 
@@ -72,3 +72,17 @@ All account positions → magic ownership filter → ticket + identifier snapsho
 ```
 
 The timer scans all symbols at the configured interval. Each position uses its current ticket for hedging-safe modifications and its stable identifier for lifecycle recovery and exit history. Ambiguous opening history or changed netting entry price leaves R-based management limited. The current SL is never used to reconstruct initial risk. Trailing bar time is tracked per position, so structural trailing runs only after a new closed M15 bar. The manager locks each exact requested SL before broker calls; any later request needs a strictly safer candidate. A successful server retcode is followed by an authoritative position re-selection. Exit detection is observation only, and RiskHistory continues to own realized P/L accounting.
+
+## Analytics observer path
+
+```text
+Existing Strategy → Filters → Risk → Execution → PositionManager
+           │           │        │        │             │
+           └───────────┴────────┴────────┴─────────────→ AnalyticsManager
+                                                    ├── Journal.mqh
+                                                    └── Metrics.mqh
+```
+
+Analytics receives existing decisions and authoritative trade history; it never feeds an approval, volume, stop, or order request back into the trading modules. The only additions to Execution and PositionManager are result metadata for observation. Strategy, Filter, and Risk rules remain unchanged. `OnTradeTransaction` queues relevant deal identifiers; the timer waits for a completed position lifecycle before writing one trade row and refreshing history metrics. Partial exits stay open and are not finalized.
+
+`Journal.mqh` uses per-attachment version-1 CSV files in the MQL5 sandbox with sanitized names/text, append-only seeks, one header per file, and periodic/important-event flushes. Event rows are queued in memory during the trading path and drained by the timer. `Metrics.mqh` groups trading deals by `DEAL_POSITION_ID` and follows RiskHistory's earliest-entry magic and mixed-origin fail-closed ownership rule. Manual closing deals are included even when their own magic differs. Completed trades are sorted by lifecycle close time for streaks and the realized closed-trade money drawdown. A positive history-days setting filters close dates; full earlier history remains necessary to establish opening ownership. Metrics and journal health are separate from trading readiness.

@@ -161,6 +161,7 @@ void GGAttemptManagedStop(GGManagedPosition &position,
    // Lock this exact desired SL before either broker call. A changed candidate
    // may be reconsidered on a later cycle; this one is never retried.
    position.lastRequestedSL = candidate;
+   position.lastRequestedSource = from_trailing ? "TRAILING" : "BREAK_EVEN";
    position.lastModificationTime = TimeCurrent();
    MqlTradeCheckResult check;
    ZeroMemory(check);
@@ -179,6 +180,7 @@ void GGAttemptManagedStop(GGManagedPosition &position,
                      IntegerToString(check_error) + "; no retry for this SL");
       return;
      }
+   position.lastCheckedSL = candidate;
    if(mode == GG_EXECUTION_CHECK_ONLY)
      {
       state.managementCheckOnlyPassed++;
@@ -235,6 +237,7 @@ void GGAttemptManagedStop(GGManagedPosition &position,
      }
    position.currentSL = refreshed.currentSL;
    position.currentTP = refreshed.currentTP;
+   position.lastConfirmedSL = refreshed.currentSL;
    state.positionModifySuccess++;
    if(from_trailing) state.trailingApplied++;
    else

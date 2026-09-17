@@ -114,10 +114,12 @@ void GGExecuteProtectedMarketRequest(const string symbol,
       return;
      }
    logger.Info("Execution margin preflight estimate: " + (string)projected_margin);
+   out.projectedMargin = projected_margin;
 
    MqlTradeCheckResult check;
    ZeroMemory(check);
    state.orderChecks++;
+   out.orderCheckCalled = true;
    ResetLastError();
    const bool check_called = OrderCheck(request, check);
    const int check_error = GetLastError();
@@ -189,6 +191,7 @@ void GGExecuteProtectedMarketRequest(const string symbol,
    out.orderSendCalled = true;
    ResetLastError();
    const bool send_called = OrderSend(request, server);
+   out.orderSendReturned = send_called;
    const int send_error = GetLastError();
    out.serverRetcode = server.retcode;
    out.orderTicket = server.order;

@@ -1,4 +1,4 @@
-#property description "GoldGuard Phase 7 demo-only entries and safer-stop management. Real-account trading is unavailable."
+#property description "GoldGuard Phase 8 research analytics with demo-only trading. Real-account trading is unavailable."
 
 #include "Core/Config.mqh"
 #include "Core/Types.mqh"
@@ -26,6 +26,9 @@
 #include "Execution/TradeExecutor.mqh"
 #include "Execution/PositionRecovery.mqh"
 #include "Execution/PositionManager.mqh"
+#include "Analytics/Journal.mqh"
+#include "Analytics/Metrics.mqh"
+#include "Analytics/AnalyticsManager.mqh"
 
 // Magic identifies GoldGuard-owned history, requests, and transactions.
 input ulong InpMagicNumber = 20260917;
@@ -72,6 +75,12 @@ input double InpTrailingStartR = 1.50;
 input int InpTrailingSwingLookbackBars = 3;
 input double InpTrailingBufferATR = 0.25;
 input int InpPositionMonitorSeconds = 2;
+input bool InpAnalyticsEnabled = true;
+input ENUM_GG_JOURNAL_MODE InpJournalMode = GG_JOURNAL_SIGNALS_AND_TRADES;
+input int InpJournalFlushSeconds = 10;
+input bool InpJournalInStrategyTester = true;
+input bool InpJournalInOptimization = false;
+input int InpAnalyticsHistoryDays = 0;
 
 GoldGuardLogger       g_logger;
 GoldGuardRuntimeState g_runtime;
@@ -89,11 +98,12 @@ GGStrategyConfig       g_strategyConfig;
 GGExecutionConfig      g_executionConfig;
 GGPositionManagerConfig g_positionConfig;
 GGManagedPosition       g_managedPositions[];
+GGAnalyticsManager       g_analytics;
 
-void GGProcessApprovedExecution(const GGStrategySignal &signal)
+void GGProcessApprovedExecution(const GGStrategySignal &signal,
+                                GGExecutionResult &result)
   {
    g_runtime.executionCandidates++;
-   GGExecutionResult result;
    ZeroMemory(result);
    if(g_executionConfig.mode == GG_EXECUTION_DISABLED)
      {
@@ -142,8 +152,12 @@ void GGProcessApprovedExecution(const GGStrategySignal &signal)
       return;
      }
    GGFilterDecision fresh_filter;
-   if(!GGEvaluateCurrentConditions(_Symbol, g_filterConfig, g_filterCache,
-                                   g_runtime, fresh_filter))
+   const bool fresh_filter_passed =
+      GGEvaluateCurrentConditions(_Symbol, g_filterConfig, g_filterCache,
+                                  g_runtime, fresh_filter);
+   GGAnalyticsRecordFilter(g_analytics, signal, fresh_filter, _Symbol,
+                           "FINAL", g_runtime, g_logger);
+   if(!fresh_filter_passed)
      {
       result.reason = GG_EXECUTION_REJECT_FILTERS_CHANGED;
       GGLogExecutionRejected(signal, "Fresh Filter", result,
@@ -158,9 +172,13 @@ void GGProcessApprovedExecution(const GGStrategySignal &signal)
                                 fresh_tick.ask : fresh_tick.bid;
    fresh_candidate.stopLossPrice = signal.stopLossPrice;
    GGRiskDecision fresh_risk;
-   if(!GGEvaluateRisk(fresh_candidate, g_riskConfig, InpMagicNumber,
-                      g_runtime, g_riskHistory, g_riskSnapshot,
-                      fresh_risk, g_logger))
+   const bool fresh_risk_approved =
+      GGEvaluateRisk(fresh_candidate, g_riskConfig, InpMagicNumber,
+                     g_runtime, g_riskHistory, g_riskSnapshot,
+                     fresh_risk, g_logger);
+   GGAnalyticsRecordRisk(g_analytics, signal, fresh_risk, _Symbol,
+                         "FINAL", g_runtime, g_logger);
+   if(!fresh_risk_approved)
      {
       result.reason = GG_EXECUTION_REJECT_RISK_CHANGED;
       GGLogExecutionRejected(signal, "Fresh Risk", result,
@@ -201,6 +219,10 @@ void GGProcessApprovedExecution(const GGStrategySignal &signal)
      }
    GGExecutionSymbolRules rules;
    ENUM_ORDER_TYPE_FILLING filling = ORDER_FILLING_FOK;
+   result.referencePrice = fresh_candidate.entryPrice;
+   result.requestedSL = signal.stopLossPrice;
+   result.requestedTP = fresh_target;
+   result.requestedVolume = fresh_risk.finalVolume;
    if(!GGValidateExecutionPlan(_Symbol, signal, g_executionConfig,
                                g_runtime, validation_tick, fresh_risk, fresh_target,
                                rules, filling, result, g_logger))
@@ -242,6 +264,8 @@ void GGProcessStrategySignal(const GGStrategySignal &signal)
      {
       g_logger.Warning("SIGNAL_INVALIDATED_BY_INVALID_TICK: current tick unavailable or invalid; error=" +
                        IntegerToString(error));
+      GGAnalyticsRecordSignal(g_analytics, signal, _Symbol, 0.0, 0.0,
+                              g_runtime, g_logger);
       return;
      }
    const double entry = signal.direction == GG_SIGNAL_LONG ? tick.ask : tick.bid;
@@ -249,6 +273,8 @@ void GGProcessStrategySignal(const GGStrategySignal &signal)
       (signal.direction == GG_SIGNAL_SHORT && signal.stopLossPrice <= entry))
      {
       g_logger.Warning("SIGNAL_INVALIDATED_BY_ENTRY_DRIFT: stop is on wrong side of current entry");
+      GGAnalyticsRecordSignal(g_analytics, signal, _Symbol, entry, 0.0,
+                              g_runtime, g_logger);
       return;
      }
    double target = 0.0;
@@ -257,11 +283,19 @@ void GGProcessStrategySignal(const GGStrategySignal &signal)
                             target))
      {
       g_logger.Warning("SIGNAL_PLAN_INVALID: research target unavailable");
+      GGAnalyticsRecordSignal(g_analytics, signal, _Symbol, entry, 0.0,
+                              g_runtime, g_logger);
       return;
      }
+   GGAnalyticsRecordSignal(g_analytics, signal, _Symbol, entry, target,
+                           g_runtime, g_logger);
    GGFilterDecision filter_decision;
-   if(!GGEvaluateCurrentConditions(_Symbol, g_filterConfig, g_filterCache,
-                                   g_runtime, filter_decision))
+   const bool filter_passed =
+      GGEvaluateCurrentConditions(_Symbol, g_filterConfig, g_filterCache,
+                                  g_runtime, filter_decision);
+   GGAnalyticsRecordFilter(g_analytics, signal, filter_decision, _Symbol,
+                           "INITIAL", g_runtime, g_logger);
+   if(!filter_passed)
      {
       g_runtime.filterRejectedSignals++;
       g_logger.Warning("SIGNAL_REJECTED_BY_FILTERS: " +
@@ -278,9 +312,13 @@ void GGProcessStrategySignal(const GGStrategySignal &signal)
    candidate.entryPrice = entry;
    candidate.stopLossPrice = signal.stopLossPrice;
    GGRiskDecision risk_decision;
-   if(!GGEvaluateRisk(candidate, g_riskConfig, InpMagicNumber,
-                      g_runtime, g_riskHistory, g_riskSnapshot,
-                      risk_decision, g_logger))
+   const bool risk_approved =
+      GGEvaluateRisk(candidate, g_riskConfig, InpMagicNumber,
+                     g_runtime, g_riskHistory, g_riskSnapshot,
+                     risk_decision, g_logger);
+   GGAnalyticsRecordRisk(g_analytics, signal, risk_decision, _Symbol,
+                         "INITIAL", g_runtime, g_logger);
+   if(!risk_approved)
      {
       g_runtime.riskRejectedSignals++;
       g_logger.Warning("SIGNAL_REJECTED_BY_RISK: " +
@@ -302,7 +340,11 @@ void GGProcessStrategySignal(const GGStrategySignal &signal)
    g_logger.Info("Final Volume: " + (string)risk_decision.finalVolume +
                  "; Estimated Loss: " + (string)risk_decision.estimatedLossMoney +
                  "; Estimated Risk %: " + (string)risk_decision.estimatedRiskPercent);
-   GGProcessApprovedExecution(signal);
+   GGExecutionResult execution_result;
+   GGProcessApprovedExecution(signal, execution_result);
+   GGAnalyticsRecordExecution(g_analytics, signal, execution_result,
+                              _Symbol, g_executionConfig.mode,
+                              g_runtime, g_logger);
   }
 
 int OnInit()
@@ -430,6 +472,20 @@ int OnInit()
    if(!EventSetTimer(g_runtime.positionManagerReady ?
                      g_positionConfig.monitorSeconds : 2))
       g_logger.Warning("Position Manager timer unavailable; periodic monitoring disabled");
+   GGAnalyticsConfig analytics_config;
+   analytics_config.enabled = InpAnalyticsEnabled;
+   analytics_config.journalMode = InpJournalMode;
+   analytics_config.flushSeconds = InpJournalFlushSeconds;
+   analytics_config.journalInTester = InpJournalInStrategyTester;
+   analytics_config.journalInOptimization = InpJournalInOptimization;
+   analytics_config.historyDays = InpAnalyticsHistoryDays;
+   GGAnalyticsInitialize(g_analytics, analytics_config, _Symbol,
+                         InpMagicNumber, g_executionConfig.mode,
+                         g_runtime, g_logger);
+   for(int i = 0; i < ArraySize(g_managedPositions); i++)
+      GGAnalyticsRecordPosition(g_analytics, g_managedPositions[i],
+                                GG_EVENT_POSITION_RECOVERED,
+                                g_runtime, g_logger);
    g_logger.Info("Initialization successful");
    return INIT_SUCCEEDED;
   }
@@ -437,10 +493,20 @@ int OnInit()
 void OnTimer()
   {
    if(!g_runtime.initialized) return;
+   GGManagedPosition before[];
+   ArrayResize(before, ArraySize(g_managedPositions));
+   for(int i = 0; i < ArraySize(g_managedPositions); i++)
+      before[i] = g_managedPositions[i];
    GGMonitorManagedPositions(g_managedPositions, g_positionConfig,
                              g_executionConfig.mode, InpMagicNumber,
                              g_strategyConfig.m15AtrPeriod, g_runtime,
                              g_logger);
+   GGAnalyticsObservePositions(g_analytics, before, g_managedPositions,
+                               g_runtime, g_logger);
+   GGAnalyticsProcessPending(g_analytics, InpMagicNumber,
+                             g_runtime, g_logger);
+   GGAnalyticsDrainEvents(g_analytics, g_runtime, g_logger);
+   GGJournalPeriodicFlush(g_analytics.journal, InpJournalFlushSeconds);
   }
 
 void OnTick()
@@ -491,6 +557,9 @@ void OnTick()
       GGStrategyEvaluation evaluation;
       GGEvaluateClosedM15(_Symbol, InpHistoryBars, g_strategyConfig,
                           g_m15, g_h1, g_runtime, evaluation, g_logger);
+      GGAnalyticsRecordEvaluation(g_analytics, evaluation,
+                                  g_m15.lastClosedBarTime, _Symbol,
+                                  g_runtime, g_logger);
       if(evaluation.signalFound)
         {
          evaluation.signal.generatedAtServer = TimeCurrent();
@@ -509,11 +578,15 @@ void OnTradeTransaction(const MqlTradeTransaction &trans,
                         const MqlTradeResult &result)
   {
    GGTrackTradeTransaction(trans, request, result, InpMagicNumber, g_logger);
+   GGAnalyticsObserveTransaction(g_analytics, trans, InpMagicNumber,
+                                 g_managedPositions, g_runtime, g_logger);
   }
 
 void OnDeinit(const int reason)
   {
    EventKillTimer();
+   GGAnalyticsShutdown(g_analytics, _Symbol, InpMagicNumber,
+                       g_executionConfig.mode, g_runtime, g_logger);
    g_logger.Info("Deinitialization reason code: " + IntegerToString(reason));
    g_logger.Info("Ticks received: " + (string)g_runtime.ticks_received);
    g_logger.Info("Last startup environment readiness: " +
@@ -568,5 +641,11 @@ void OnDeinit(const int reason)
                  (string)g_runtime.positionModifyAttempts + "/" +
                  (string)g_runtime.positionModifySuccess + "/" +
                  (string)g_runtime.positionModifyRejected);
+   g_logger.Info("Analytics events/write failures/trade rows/refreshes/refresh failures: " +
+                 (string)g_runtime.journalEventsWritten + "/" +
+                 (string)g_runtime.journalWriteFailures + "/" +
+                 (string)g_runtime.tradeRowsWritten + "/" +
+                 (string)g_runtime.analyticsRefreshes + "/" +
+                 (string)g_runtime.analyticsRefreshFailures);
    GoldGuardResetRuntimeState(g_runtime);
   }

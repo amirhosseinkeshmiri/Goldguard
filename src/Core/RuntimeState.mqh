@@ -79,6 +79,16 @@ struct GoldGuardRuntimeState
    ulong    positionModifySuccess;
    ulong    positionModifyRejected;
    ulong    positionsClosedObserved;
+   ulong    journalEventsWritten;
+   ulong    journalWriteFailures;
+   ulong    tradeRowsWritten;
+   ulong    analyticsRefreshes;
+   ulong    analyticsRefreshFailures;
+   datetime lastAnalyticsRefreshTime;
+   bool     analyticsReady;
+   bool     eventJournalHealthy;
+   bool     tradeJournalHealthy;
+   bool     metricsHealthy;
   };
 
 void GoldGuardResetRuntimeState(GoldGuardRuntimeState &state)
@@ -159,6 +169,16 @@ void GoldGuardResetRuntimeState(GoldGuardRuntimeState &state)
    state.positionModifySuccess = 0;
    state.positionModifyRejected = 0;
    state.positionsClosedObserved = 0;
+   state.journalEventsWritten = 0;
+   state.journalWriteFailures = 0;
+   state.tradeRowsWritten = 0;
+   state.analyticsRefreshes = 0;
+   state.analyticsRefreshFailures = 0;
+   state.lastAnalyticsRefreshTime = 0;
+   state.analyticsReady = false;
+   state.eventJournalHealthy = false;
+   state.tradeJournalHealthy = false;
+   state.metricsHealthy = false;
   }
 
 void GoldGuardInitializeRuntimeState(GoldGuardRuntimeState &state)

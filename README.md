@@ -2,15 +2,15 @@
 
 GoldGuard is a modular MetaTrader 5 Expert Advisor project intended to research and eventually execute conservative algorithmic trading strategies with strong risk controls.
 
-**Phase 7 adds optional safer-stop management and restart recovery for GoldGuard-owned positions.** Break-even and trailing are disabled by default. `GG_EXECUTION_CHECK_ONLY` remains the default: it checks requests but sends none. Real-account entries and modifications are unavailable.
+**Phase 8 adds research journaling and descriptive performance analytics.** Analytics observes the existing pipeline and does not control trading. `GG_EXECUTION_CHECK_ONLY` remains the default; real-account entries and modifications remain unavailable.
 
-- Project semantic version: **0.8.0**. `#property version` remains omitted until 1.0 to avoid MetaEditor's Market-format warning for pre-1.0 versions.
-- Current phase: **7 — Position Management**
-- Status: conservative demo-only entry and optional position stop management
+- Project semantic version: **0.9.0**. `#property version` remains omitted until 1.0 to avoid MetaEditor's Market-format warning for pre-1.0 versions.
+- Current phase: **8 — Research Journal & Performance Analytics**
+- Status: demo-only entry and optional safer-stop management with observer-only analytics
 
 ## Architecture
 
-`src/GoldGuard.mq5` owns the EA lifecycle and signal → filters → risk → execution pipeline. `src/Core/` contains configuration, logging, runtime state, and broker discovery. `src/Market/` handles M15/H1 data. `src/Strategy/` calculates manual EMA/Wilder ATR, H1 trend, M15 pullback/confirmation, and swing stops. `src/Filters/` checks market safety; `src/Risk/` checks monetary and account risk. `src/Execution/` validates, checks, and optionally sends a protected demo market request, then logs transactions and monitors GoldGuard-owned positions across symbols. See [strategy](docs/strategy.md), [architecture](docs/architecture.md), and [risk policy](docs/risk-policy.md).
+`src/GoldGuard.mq5` owns the EA lifecycle and signal → filters → risk → execution pipeline. `src/Core/` contains configuration, logging, runtime state, and broker discovery. `src/Market/` handles M15/H1 data. `src/Strategy/` calculates manual EMA/Wilder ATR, H1 trend, M15 pullback/confirmation, and swing stops. `src/Filters/` checks market safety; `src/Risk/` checks monetary and account risk. `src/Execution/` validates, checks, and optionally sends a protected demo market request, then logs transactions and monitors GoldGuard-owned positions across symbols. `src/Analytics/` records research events and calculates completed-trade metrics from terminal history. See [strategy](docs/strategy.md), [architecture](docs/architecture.md), and [risk policy](docs/risk-policy.md).
 
 ## Repository structure
 
@@ -23,7 +23,7 @@ src/Risk/           RiskHistory, RiskGuards, PositionSizer, RiskManager
 src/Filters/        SpreadFilter, SessionFilter, VolatilityFilter, FilterManager
 src/Strategy/       StrategyMath, TrendDetector, PullbackDetector, StopPlanner, SignalEngine
 src/Execution/      ExecutionValidator, TradeExecutor, ExecutionTracker, PositionState, PositionRecovery, PositionManager
-src/Analytics/      Reserved
+src/Analytics/      Journal, Metrics, AnalyticsManager
 research/           Reserved backtest, report, and Monte Carlo directories
 tools/              Reserved
 ```
@@ -62,18 +62,22 @@ MQL5/
         │   ├── PullbackDetector.mqh
         │   ├── StopPlanner.mqh
         │   └── SignalEngine.mqh
-        └── Execution/
+        ├── Execution/
             ├── ExecutionValidator.mqh
             ├── TradeExecutor.mqh
             ├── ExecutionTracker.mqh
             ├── PositionState.mqh
             ├── PositionRecovery.mqh
             └── PositionManager.mqh
+        └── Analytics/
+            ├── Journal.mqh
+            ├── Metrics.mqh
+            └── AnalyticsManager.mqh
 ```
 
 In MetaTrader, use **File → Open Data Folder** to locate its `MQL5/Experts/` directory. Open `GoldGuard.mq5` in MetaEditor and press **F7** to compile. Check the compiler pane for errors and warnings. Refresh the Navigator in MetaTrader, then attach **GoldGuard** to any chart.
 
-## Expected Phase 7 behavior
+## Expected Phase 8 behavior
 
 Initialization logs the Phase 1 environment report, then checks M15 and H1 timeseries synchronization and requests `InpHistoryBars` closed bars per timeframe (default 500, allowed 50–5000). Missing history leaves the EA attached; subsequent ticks retry without a blocking wait. Market data readiness is separate from environment readiness. `InpRequireDemoAccount` remains enabled by default. Each tick increments a counter and checks both timeframes for bar transitions; execution requires every later gate, an approved live signal, and explicit DEMO_LIVE mode.
 
@@ -91,7 +95,7 @@ Strategy V1 reads only closed H1/M15 bars and evaluates a live signal only on a 
 
 ## Current limitations
 
-No manual closing, partial closing, or volume scaling exists. Entry-attempt and exact SL-request locks are runtime-scoped and do not survive restart; position state is rediscovered from terminal state and opening history. Missing broker session metadata or insufficient closed-bar samples rejects current conditions. History ownership ambiguity fails closed. The drawdown high-water mark and loss latches are runtime-scoped and do not survive EA restart. `OrderCalcProfit` is an estimate; slippage, gaps, and future commissions can make realized loss larger. Strategy signals are not evidence of profitability. This phase is not production ready. Manual checks are described in [testing](docs/testing.md).
+No manual closing, partial closing, or volume scaling exists. Entry-attempt and exact SL-request locks are runtime-scoped and do not survive restart; position state is rediscovered from terminal state and opening history. Missing broker session metadata or insufficient closed-bar samples rejects current conditions. History ownership ambiguity fails closed. The drawdown high-water mark and loss latches are runtime-scoped and do not survive EA restart. `OrderCalcProfit` is an estimate; slippage, gaps, and future commissions can make realized loss larger. Strategy signals are not evidence of profitability. This phase is not production ready; historical metrics are descriptive and do not establish future performance. Manual checks are described in [testing](docs/testing.md).
 
 ## Execution modes and initial test
 
@@ -108,3 +112,13 @@ On attachment and then on a timer, GoldGuard scans all account positions and sel
 `InpBreakEvenEnabled=false` and `InpTrailingStopEnabled=false` are the defaults. When enabled, break-even starts at 1R and proposes the entry stop with 0R offset. Structural trailing starts at 1.5R and uses the latest **closed** M15 bars, a three-bar swing, and 0.25 ATR buffer; its structure is recalculated only when a new M15 bar closes. Both features propose only a stricter stop. BUY stops align downward and SELL stops upward to the broker tick grid. The existing TP is copied unchanged into every `TRADE_ACTION_SLTP` request.
 
 `GG_EXECUTION_DISABLED` monitors only. `GG_EXECUTION_CHECK_ONLY` may run `OrderCheck` for a proposed safer stop but never sends it. `GG_EXECUTION_DEMO_LIVE` can send a single SLTP request only on a demo account after a successful check and a fresh position, tick, stop-level, and freeze-level validation. Real and contest accounts are monitoring-only, regardless of `InpRequireDemoAccount`. GoldGuard does not manually close, partially close, scale in, or scale out. Existing RiskHistory remains authoritative for realized P/L.
+
+## Research journal and analytics
+
+`InpAnalyticsEnabled=true` enables an observer that never approves or rejects a trade. `InpJournalMode=GG_JOURNAL_SIGNALS_AND_TRADES` is the default: it records session, signal, filter/risk, execution, position, modification, and close events. `GG_JOURNAL_FULL_RESEARCH` additionally records each live new-M15 Strategy evaluation and its existing diagnostics. `GG_JOURNAL_DISABLED` writes no CSV files while historical metrics may still run. Journaling defaults on in Strategy Tester and off in optimization.
+
+Each attachment gets a distinct `<session>_events.csv` and `<session>_trades.csv` under the relative `GoldGuard\journal\` path in the MQL5 file sandbox. There are no absolute OS paths or credentials. The event schema is version 1 and fixed across event types; unused fields are blank or default. Event rows are queued in memory during trading callbacks and written by the timer, with a default ten-second periodic flush. A file failure is logged and marks the affected journal unhealthy without changing trading decisions.
+
+The trade ledger contains only completed GoldGuard lifecycles finalized during the current attachment. Historical metrics use authoritative terminal deals/orders, never the CSV. Ownership follows the earliest opening magic plus `DEAL_POSITION_ID`; manual and partial exits remain in the same lifecycle. Net result includes profit, commission, swap, and fee. `InpAnalyticsHistoryDays=0` reports all practically available completed GoldGuard history; a positive value filters by **close time** to the last N server days while still reading earlier entries to establish ownership. Full-history scans run at initialization, after a confirmed closure, and deinitialization, not every tick.
+
+Win rate divides wins by **all completed trades including breakevens**. Average loss is a negative money value. Gross profit and gross loss sum positive and absolute negative **net lifecycle** results. Profit factor and payoff ratio show N/A when their denominator is unavailable. The closed-trade money drawdown is calculated from the cumulative realized GoldGuard trade curve, distinct from the Phase 3 runtime account-equity drawdown percentage. R uses original opening SL and broker-aware `OrderCalcProfit` only when source data and account-currency valuation are reliable; missing original risk is never inferred from a moved stop. Runtime funnel rates are labeled CURRENT SESSION; historical trade metrics are labeled SELECTED HISTORICAL GOLDGUARD TRADES.

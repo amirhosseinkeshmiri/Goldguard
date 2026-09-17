@@ -1,6 +1,6 @@
 # Testing
 
-No performance backtest, Phase 7 runtime management, or Strategy Tester result is claimed here. Earlier sections document historical phase checks; use the Phase 7 procedure below for current behavior.
+No Phase 8 runtime journal or Strategy Tester result is claimed here. Earlier sections document historical phase checks; use the Phase 8 procedure below for current behavior.
 
 ## Manual MT5 check
 
@@ -85,3 +85,17 @@ Start on a demo account in default `GG_EXECUTION_CHECK_ONLY`, enabling one featu
 - **Duplicates and exits:** An identical desired SL must not be checked or sent repeatedly. Failure or timeout never immediately retries that SL. On natural position disappearance, verify a closing deal and descriptive `DEAL_REASON` are logged; no replacement entry, manual close, partial close, or volume change is performed.
 
 Only after CHECK_ONLY diagnostics are reviewed, manually select DEMO_LIVE on a demo account. In Strategy Tester, validate discovery, restart recovery where supported, current R, BE one-way behavior, closed-bar trailing, TP preservation, stop safety, and no duplicate modifications. No such runtime or tester outcome has been observed for this code change yet.
+
+## Phase 8 analytics checks
+
+Start in default `GG_EXECUTION_CHECK_ONLY`. Confirm startup shows independent analytics, event-journal, trade-journal, and metrics health. In the terminal or tester MQL5 `Files/GoldGuard/journal` sandbox, inspect the two session CSV files: unique sanitized session name, one header, schema version 1, consistent column counts, parseable numeric/timestamp fields, and broker comments confined to one sanitized note field. No account login or credentials should appear. File-open/write failure must leave Strategy, Filter, Risk, Execution, and PositionManager outcomes unchanged.
+
+- `GG_JOURNAL_DISABLED` creates no journal files; metrics can remain enabled. `SIGNALS_AND_TRADES` records important lifecycle events without every no-signal M15 evaluation. `FULL_RESEARCH` adds one `STRATEGY_EVALUATION` per live new-M15 evaluation, including trend, EMA, ATR, pullback, confirmation, and reason diagnostics. The startup debug snapshot is not a live signal.
+- Strategy Tester journaling follows `InpJournalInStrategyTester`; optimization journaling defaults off. Verify no file flood in optimization. Event rows drain on timer; full history is not scanned every tick.
+- Compare a signal's fresh Filter and Risk rows with human logs, including exact rejection reason and final Risk volume. Check execution rows distinguish OrderCheck reached, CHECK_ONLY no-send, and server result. For an owned position verify opening/recovery, checked or confirmed SL changes, and authoritative close observation.
+- With a naturally completed GoldGuard lifecycle, confirm exactly one trade row for its `DEAL_POSITION_ID`. A partial manual exit must not finalize it; a later manual full close must include all entry/exit trading deal profit, commission, swap, and fee. Verify volume-weighted entry and exit prices, original opening SL/TP, and latest close reason (with `MIXED_LATEST_` when reasons differ). Unrelated manual/other-EA trades and non-trading account operations must be absent.
+- The deterministic self-check uses +10, −5, +7, −2 for wins/losses, net 10, gross profit 17, gross loss 7, profit factor 17/7, average trade 2.5, and one-trade win/loss streaks. A separate 0→10→5→12→4 realized curve has maximum money drawdown 8. Check N/A validity when no loss, win, or R sample exists.
+- Compare historical trade count, net result, costs, and classification with MetaTrader history or Strategy Tester where available. Win rate includes breakevens in its denominator. Average loss is negative. R equals net result divided by original risk money from the opening stop; never use the moved/current stop. If opening risk or historical account-currency valuation is unreliable, require `r_available=NO`.
+- With `InpAnalyticsHistoryDays=0`, inspect all practically available completed owned history. With a positive range, include only lifecycles closed in the last N server days while retaining older opening evidence. Confirm full-history refresh at startup, after a completed close, and shutdown only. Runtime funnel rates must be labeled CURRENT SESSION and historical metrics SELECTED HISTORICAL GOLDGUARD TRADES.
+
+Use Strategy Tester if a suitable local data/account setup is available. Compare GoldGuard completed-trade metrics with tester reports and investigate any material discrepancy. Do not optimize trading parameters or infer future profitability from the descriptive report.
