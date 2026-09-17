@@ -8,6 +8,10 @@ struct GoldGuardRuntimeState
    datetime start_time;
    bool     environmentChecked;
    bool     environmentReady;
+   bool     marketDataChecked;
+   bool     marketDataReady;
+   bool     m15Ready;
+   bool     h1Ready;
   };
 
 void GoldGuardResetRuntimeState(GoldGuardRuntimeState &state)
@@ -17,6 +21,10 @@ void GoldGuardResetRuntimeState(GoldGuardRuntimeState &state)
    state.start_time = 0;
    state.environmentChecked = false;
    state.environmentReady = false;
+   state.marketDataChecked = false;
+   state.marketDataReady = false;
+   state.m15Ready = false;
+   state.h1Ready = false;
   }
 
 void GoldGuardInitializeRuntimeState(GoldGuardRuntimeState &state)

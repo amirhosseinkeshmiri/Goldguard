@@ -1,13 +1,18 @@
 # Testing
 
-The test plan will be developed in later phases. No backtest results exist for Phase 1.
+No performance backtest results exist. Phase 2 tests validate only market-data infrastructure.
 
-For a manual Phase 1 smoke check:
+## Manual MT5 check
 
-1. Open `GoldGuard.mq5` in MetaEditor, press **F7**, and confirm **0 errors, 0 warnings**.
-2. Open the broker's gold symbol on an **M15** chart and attach GoldGuard with `InpRequireDemoAccount = true`.
-3. Read the grouped startup diagnostics. On a demo account, confirm **Account Type: DEMO** and inspect the readiness result.
-4. In **Market Watch → right-click symbol → Specification**, compare Volume Min, Volume Max, Volume Step, Contract Size, Tick Size, and Stops Level with GoldGuard's log.
-5. Confirm that GoldGuard opened no trades. Remove the EA and check the deinitialization reason and tick count in the log.
+1. Compile `GoldGuard.mq5` in MetaEditor with **F7** and confirm **0 errors, 0 warnings**.
+2. Open an MT5 **demo** account, select the broker's gold symbol, and open an **M15** chart.
+3. Attach GoldGuard with `InpRequireDemoAccount = true`, `InpEnableDebugLogs = true`, and `InpHistoryBars = 500`.
+4. Check startup logs for M15 and H1 synchronization, bars available, data readiness, and overall market-data readiness. History may initially be unavailable; keep the EA attached and allow ticks to arrive.
+5. Compare the latest closed M15 and H1 bar time, open, high, low, and close against each timeframe's MT5 Data Window. Shift 0 is forming; compare with shift 1.
+6. Keep the EA attached through the next M15 boundary. Check for exactly one `New M15 bar detected` log and one log of the newly closed M15 candle, despite repeated ticks.
+7. If practical, keep it through an hourly boundary. Exactly one H1 event should appear; simultaneous M15 and H1 events are valid.
+8. Confirm zero GoldGuard orders and positions. Remove the EA and check deinitialization and event counts.
 
-For the safety gate, attaching it to a real account with the default input must leave the EA attached and report **NOT READY FOR FUTURE TRADING**. No runtime test result is claimed here.
+## Strategy Tester infrastructure check
+
+Run GoldGuard in the MT5 Strategy Tester on historical data with debug logging enabled. Accelerate simulated time through multiple M15 and H1 boundaries. Confirm one event per timeframe per transition, no event on initial attachment, correct newly closed bars, and no trades. This is an infrastructure check, not a profitability backtest.

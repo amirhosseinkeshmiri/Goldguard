@@ -55,4 +55,18 @@ struct GGPermissionSnapshot
    bool programTradingAllowed;
   };
 
+struct GGTimeframeState
+  {
+   ENUM_TIMEFRAMES timeframe;
+   bool synchronized;
+   bool historyReady;
+   bool primed;
+   long barsAvailable;
+   datetime currentBarOpenTime;
+   datetime previousBarOpenTime;
+   datetime lastClosedBarTime;
+   datetime lastWarningTime;
+   ulong newBarEvents;
+  };
+
 #endif
